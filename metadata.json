@@ -1,0 +1,8 @@
+{
+  "name": "ابردرایو — مدیریت فایل ابری",
+  "description": "سامانه مدرن مدیریت فایل تحت وب مشابه گوگل درایو با قابلیت کشیدن و رها کردن فایل‌ها، پوشه‌بندی، پیش‌نمایش و اشتراک‌گذاری امن.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,319 @@
+import { auth } from './firebase.ts';
+import { getSessionToken } from './session.ts';
+import type {
+  AuthStatusResponse,
+  BreadcrumbItem,
+  DriveItem,
+  DriveView,
+  StorageStats,
+  UserProfile,
+} from '../types/drive.ts';
+
+async function getOptionalAuthToken(): Promise<string | null> {
+  const localToken = getSessionToken();
+  if (localToken) {
+    return localToken;
+  }
+  const user = auth.currentUser;
+  if (user) {
+    try {
+      return await user.getIdToken();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function publicFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const res = await fetch(url, { ...init, headers, credentials: 'include' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'خطا در ارتباط با سرور.');
+  }
+  return data as T;
+}
+
+async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const token = await getOptionalAuthToken();
+  const headers = new Headers(init.headers);
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(url, { ...init, headers, credentials: 'include' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'خطا در ارتباط با سرور.');
+  }
+  return data as T;
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  return publicFetch('/api/auth/status');
+}
+
+export async function setupInitialAdminApi(payload: {
+  username: string;
+  password: string;
+  displayName?: string;
+}): Promise<{ token: string; user: UserProfile; stats: StorageStats }> {
+  return publicFetch('/api/auth/setup-admin', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function loginWithPasswordApi(payload: {
+  username: string;
+  password: string;
+  rememberMe?: boolean;
+}): Promise<{ token: string; user: UserProfile; stats: StorageStats }> {
+  return publicFetch('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function registerWithPasswordApi(payload: {
+  username: string;
+  password: string;
+  displayName?: string;
+  rememberMe?: boolean;
+}): Promise<{ token: string; user: UserProfile; stats: StorageStats }> {
+  return publicFetch('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function logoutApi(): Promise<{ ok: boolean }> {
+  return publicFetch('/api/auth/logout', {
+    method: 'POST',
+  });
+}
+
+export async function changePasswordApi(payload: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ ok: boolean }> {
+  return apiFetch('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCredentialsApi(payload: {
+  currentPassword: string;
+  newUsername?: string;
+  newPassword?: string;
+}): Promise<{ token: string; user: UserProfile }> {
+  return apiFetch('/api/auth/update-credentials', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMe(): Promise<{ user: UserProfile; stats: StorageStats }> {
+  return apiFetch('/api/me');
+}
+
+export async function fetchItems(params: {
+  view: DriveView;
+  parentId?: number | null;
+  search?: string;
+}): Promise<{
+  items: DriveItem[];
+  breadcrumbs: BreadcrumbItem[];
+  stats: StorageStats;
+}> {
+  const qs = new URLSearchParams();
+  qs.set('view', params.view);
+  if (params.parentId !== undefined && params.parentId !== null) {
+    qs.set('parentId', String(params.parentId));
+  }
+  if (params.search && params.search.trim()) {
+    qs.set('search', params.search.trim());
+  }
+  return apiFetch(`/api/items?${qs.toString()}`);
+}
+
+export async function fetchFolderTree(): Promise<{ folders: DriveItem[] }> {
+  return apiFetch('/api/folders/tree');
+}
+
+export async function createFolderApi(
+  name: string,
+  parentId: number | null
+): Promise<{ item: DriveItem }> {
+  return apiFetch('/api/folders', {
+    method: 'POST',
+    body: JSON.stringify({ name, parentId }),
+  });
+}
+
+export async function createTextFileApi(
+  name: string,
+  content: string,
+  parentId: number | null
+): Promise<{ item: DriveItem }> {
+  return apiFetch('/api/files/create-text', {
+    method: 'POST',
+    body: JSON.stringify({ name, content, parentId }),
+  });
+}
+
+export async function updateItemApi(
+  id: number,
+  patch: { name?: string; isStarred?: boolean; isShared?: boolean }
+): Promise<{ item: DriveItem }> {
+  return apiFetch(`/api/items/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function moveItemsApi(
+  ids: number[],
+  targetParentId: number | null
+): Promise<{ items: DriveItem[] }> {
+  return apiFetch('/api/items/move', {
+    method: 'POST',
+    body: JSON.stringify({ ids, targetParentId }),
+  });
+}
+
+export async function trashItemsApi(ids: number[]): Promise<{ count: number }> {
+  return apiFetch('/api/items/trash', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export async function restoreItemsApi(ids: number[]): Promise<{ count: number }> {
+  return apiFetch('/api/items/restore', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export async function deleteItemsPermanentlyApi(
+  ids: number[]
+): Promise<{ deletedCount: number }> {
+  return apiFetch('/api/items/delete', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export async function emptyTrashApi(): Promise<{ ok: boolean }> {
+  return apiFetch('/api/trash', {
+    method: 'DELETE',
+  });
+}
+
+export async function saveTextFileApi(
+  id: number,
+  content: string
+): Promise<{ item: DriveItem }> {
+  return apiFetch(`/api/files/${id}/text`, {
+    method: 'PUT',
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function fetchFileBlob(id: number, download = false): Promise<Blob> {
+  const token = await getOptionalAuthToken();
+  const url = `/api/files/${id}/content${download ? '?download=1' : ''}`;
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url, {
+    headers,
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'خطا در دریافت فایل.');
+  }
+  return await res.blob();
+}
+
+export async function downloadFileToDevice(item: DriveItem): Promise<void> {
+  const blob = await fetchFileBlob(item.id, true);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = item.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export async function uploadFileWithProgress(
+  file: File,
+  parentId: number | null,
+  relativePath: string | undefined,
+  onProgress: (pct: number) => void
+): Promise<DriveItem[]> {
+  const token = await getOptionalAuthToken();
+
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    if (parentId !== null) {
+      formData.append('parentId', String(parentId));
+    }
+    if (relativePath) {
+      formData.append('relativePaths', JSON.stringify([relativePath]));
+    }
+    formData.append('files', file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/files/upload');
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));
+        onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress(100);
+          resolve(data.items || []);
+        } else {
+          reject(new Error(data.error || 'خطا در بارگذاری فایل.'));
+        }
+      } catch {
+        reject(new Error('پاسخ نامعتبر از سرور هنگام بارگذاری.'));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('خطای شبکه هنگام بارگذاری فایل.'));
+    };
+
+    xhr.send(formData);
+  });
+}
