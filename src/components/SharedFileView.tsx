@@ -9,6 +9,7 @@ import { FileIcon } from './FileIcon.tsx';
 
 interface SharedFileMeta {
   name: string;
+  kind: 'file' | 'folder';
   mimeType: string | null;
   sizeBytes: number;
   updatedAt: string;
@@ -78,7 +79,7 @@ export function SharedFileView({ token }: { token: string }) {
           </div>
         ) : (
           <div className="max-w-xl w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-            {isPreviewableImage({
+            {file.kind !== 'folder' && isPreviewableImage({
               kind: 'file',
               mimeType: file.mimeType,
               name: file.name,
@@ -96,7 +97,7 @@ export function SharedFileView({ token }: { token: string }) {
             <div className="p-8 text-center space-y-5">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
                 <FileIcon
-                  item={{ kind: 'file', mimeType: file.mimeType, name: file.name }}
+                  item={{ kind: file.kind || 'file', mimeType: file.mimeType, name: file.name }}
                   className="w-8 h-8"
                 />
               </div>
@@ -106,19 +107,18 @@ export function SharedFileView({ token }: { token: string }) {
                   {file.name}
                 </h1>
                 <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-2 tabular-nums">
-                  <span>{formatBytes(file.sizeBytes)}</span>
-                  <span aria-hidden="true">·</span>
+                  {file.kind !== 'folder' && <><span>{formatBytes(file.sizeBytes)}</span><span aria-hidden="true">·</span></>}
                   <span>بروزرسانی: {formatPersianDate(file.updatedAt)}</span>
                 </div>
               </div>
 
               <a
                 href={downloadUrl}
-                download={file.name}
+                download={file.kind === 'folder' ? `${file.name}.zip` : file.name}
                 className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
               >
                 <Download className="w-4 h-4" />
-                <span>دانلود فایل</span>
+                <span>{file.kind === 'folder' ? 'دانلود پوشه' : 'دانلود فایل'}</span>
               </a>
             </div>
           </div>

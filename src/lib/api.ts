@@ -1,4 +1,3 @@
-import { auth } from './firebase.ts';
 import { getSessionToken } from './session.ts';
 import type {
   AuthStatusResponse,
@@ -8,22 +7,6 @@ import type {
   StorageStats,
   UserProfile,
 } from '../types/drive.ts';
-
-async function getOptionalAuthToken(): Promise<string | null> {
-  const localToken = getSessionToken();
-  if (localToken) {
-    return localToken;
-  }
-  const user = auth.currentUser;
-  if (user) {
-    try {
-      return await user.getIdToken();
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
 
 async function publicFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -40,7 +23,7 @@ async function publicFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
 }
 
 async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const token = await getOptionalAuthToken();
+  const token = getSessionToken();
   const headers = new Headers(init.headers);
   headers.set('X-Requested-With', 'XMLHttpRequest');
   if (token) {
@@ -53,9 +36,71 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, { ...init, headers, credentials: 'include' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || 'خطا در ارتباط با سرور.');
+    throw new ApiError(res.status, data.error || 'خطا در ارتباط با سرور.');
   }
   return data as T;
+}
+
+class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function uploadResumable(
+  id: string,
+  ownerId: number,
+  file: File,
+  parentId: number | null,
+  relativePath: string | undefined,
+  onProgress: (percent: number) => void
+) {
+  const url = '/api/files/uploads/' + id;
+  const metadata = JSON.stringify({
+    ownerId,
+    size: file.size,
+    name: file.name,
+    mimeType: file.type,
+    parentId,
+    folders: relativePath?.split('/').slice(0, -1) ?? [],
+  });
+  let failures = 0;
+  for (;;) {
+    try {
+      let { offset, chunkBytes } = await apiFetch<{ offset: number; chunkBytes: number }>(url, {
+        method: 'PUT', body: metadata, signal: AbortSignal.timeout(60_000),
+      });
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.size ||
+        !Number.isSafeInteger(chunkBytes) || chunkBytes <= 0) {
+        throw new Error('پاسخ موقعیت آپلود نامعتبر است.');
+      }
+      while (offset < file.size) {
+        onProgress(Math.floor(offset / file.size * 100));
+        const end = Math.min(offset + chunkBytes, file.size);
+        const result = await apiFetch<{ offset: number }>(url, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/octet-stream', 'Upload-Offset': String(offset) },
+          body: file.slice(offset, end),
+          signal: AbortSignal.timeout(300_000),
+        });
+        if (result.offset !== end) throw new Error('پاسخ موقعیت آپلود نامعتبر است.');
+        offset = end;
+        failures = 0;
+      }
+      onProgress(99);
+      await apiFetch(url + '/complete', { method: 'POST', signal: AbortSignal.timeout(60_000) });
+      onProgress(100);
+      return;
+    } catch (error) {
+      const retryable = error instanceof TypeError ||
+        error instanceof DOMException && error.name === 'TimeoutError' ||
+        error instanceof ApiError && [408, 409, 500, 502, 503, 504].includes(error.status);
+      if (!retryable) throw error;
+      if (failures >= 4) throw new Error('ارتباط یا ذخیره‌سازی آپلود ناموفق بود. دوباره تلاش کنید.');
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** failures));
+      failures++;
+    }
+  }
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
@@ -232,7 +277,7 @@ export async function saveTextFileApi(
 }
 
 export async function fetchFileBlob(id: number, download = false): Promise<Blob> {
-  const token = await getOptionalAuthToken();
+  const token = getSessionToken();
   const url = `/api/files/${id}/content${download ? '?download=1' : ''}`;
   const headers: Record<string, string> = {
     'X-Requested-With': 'XMLHttpRequest',
@@ -269,7 +314,7 @@ export async function uploadFileWithProgress(
   relativePath: string | undefined,
   onProgress: (pct: number) => void
 ): Promise<DriveItem[]> {
-  const token = await getOptionalAuthToken();
+  const token = getSessionToken();
 
   return new Promise((resolve, reject) => {
     const formData = new FormData();
@@ -279,7 +324,7 @@ export async function uploadFileWithProgress(
     if (relativePath) {
       formData.append('relativePaths', JSON.stringify([relativePath]));
     }
-    formData.append('files', file);
+    formData.append('files[]', file);
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/files/upload');

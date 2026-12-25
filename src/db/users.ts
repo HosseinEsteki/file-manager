@@ -9,7 +9,7 @@ export async function getOrCreateUser(
   photoUrl?: string | null
 ): Promise<UserRecord> {
   try {
-    const result = await db
+    await db
       .insert(users)
       .values({
         uid,
@@ -17,17 +17,17 @@ export async function getOrCreateUser(
         displayName: displayName ?? null,
         photoUrl: photoUrl ?? null,
       })
-      .onConflictDoUpdate({
-        target: users.uid,
+      .onDuplicateKeyUpdate({
         set: {
           email,
           displayName: displayName ?? null,
           photoUrl: photoUrl ?? null,
         },
-      })
-      .returning();
+      });
 
-    return result[0];
+    const user = await getUserByUid(uid);
+    if (!user) throw new Error('User not found after upsert.');
+    return user;
   } catch (error) {
     console.error('Failed to upsert user record:', error);
     throw new Error('خطا در همگام‌سازی اطلاعات کاربری.', { cause: error });
@@ -108,15 +108,15 @@ export async function claimInitialAdmin(
         .limit(1);
 
       if (existingSameUsername.length > 0) {
-        const [updated] = await tx
+        await tx
           .update(users)
           .set({
             passwordHash,
             role: 'admin',
             displayName: displayName?.trim() || 'مدیر سیستم',
           })
-          .where(eq(users.id, existingSameUsername[0].id))
-          .returning();
+          .where(eq(users.id, existingSameUsername[0].id));
+        const [updated] = await tx.select().from(users).where(eq(users.id, existingSameUsername[0].id)).limit(1);
         return updated;
       }
 
@@ -130,9 +130,10 @@ export async function claimInitialAdmin(
           email: `${username}@abrdrive.local`,
           displayName: displayName?.trim() || 'مدیر سیستم',
         })
-        .returning();
+        .$returningId();
 
-      return created;
+      const [user] = await tx.select().from(users).where(eq(users.id, created.id)).limit(1);
+      return user;
     });
   } catch (error) {
     if (error instanceof Error && error.message.includes('قبلاً تنظیم')) {
@@ -148,17 +149,18 @@ export async function upsertEnvAdminUser(username: string): Promise<UserRecord> 
     const existing = await getUserByUsername(username);
     if (existing) {
       if (existing.role !== 'admin') {
-        const [updated] = await db
+        await db
           .update(users)
           .set({ role: 'admin' })
-          .where(eq(users.id, existing.id))
-          .returning();
+          .where(eq(users.id, existing.id));
+        const updated = await getUserById(existing.id);
+        if (!updated) throw new Error('User not found after update.');
         return updated;
       }
       return existing;
     }
 
-    const [created] = await db
+    await db
       .insert(users)
       .values({
         uid: `local:${username}`,
@@ -167,16 +169,16 @@ export async function upsertEnvAdminUser(username: string): Promise<UserRecord> 
         email: `${username}@abrdrive.local`,
         displayName: 'مدیر سیستم',
       })
-      .onConflictDoUpdate({
-        target: users.uid,
+      .onDuplicateKeyUpdate({
         set: {
           username,
           role: 'admin',
         },
-      })
-      .returning();
+      });
 
-    return created;
+    const user = await getUserByUsername(username);
+    if (!user) throw new Error('User not found after upsert.');
+    return user;
   } catch (error) {
     console.error('Failed to upsert env admin user:', error);
     throw new Error('خطا در ورود به حساب مدیر.', { cause: error });
@@ -204,9 +206,11 @@ export async function createLocalUser(
         email: `${username}@abrdrive.local`,
         displayName: displayName?.trim() || username,
       })
-      .returning();
+      .$returningId();
 
-    return created;
+    const user = await getUserById(created.id);
+    if (!user) throw new Error('User not found after insert.');
+    return user;
   } catch (error) {
     if (error instanceof Error && error.message.includes('قبلاً ثبت شده')) {
       throw error;
@@ -281,12 +285,12 @@ export async function updateUserCredentials(
         return current;
       }
 
-      const [updated] = await tx
+      await tx
         .update(users)
         .set(patch)
-        .where(eq(users.id, userId))
-        .returning();
+        .where(eq(users.id, userId));
 
+      const [updated] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
       return updated;
     });
   } catch (error) {

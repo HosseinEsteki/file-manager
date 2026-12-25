@@ -1,12 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut as firebaseSignOut,
-  type User,
-} from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase.ts';
-import {
   fetchAuthStatus,
   fetchMe,
   loginWithPasswordApi,
@@ -15,12 +8,11 @@ import {
   setupInitialAdminApi,
   updateCredentialsApi,
 } from '../lib/api.ts';
-import { clearSessionToken, getSessionToken, setSessionToken } from '../lib/session.ts';
+import { clearSessionToken, setSessionToken } from '../lib/session.ts';
 import { clearThumbnailCache } from '../components/FileIcon.tsx';
 import type { AuthStatusResponse, StorageStats, UserProfile } from '../types/drive.ts';
 
 interface AuthContextValue {
-  firebaseUser: User | null;
   profile: UserProfile | null;
   stats: StorageStats | null;
   isAuthenticated: boolean;
@@ -40,7 +32,6 @@ interface AuthContextValue {
     displayName?: string,
     rememberMe?: boolean
   ) => Promise<void>;
-  signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   updateCredentials: (payload: {
     currentPassword: string;
@@ -54,7 +45,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -84,53 +74,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    let bootDone = false;
-    let firebaseDone = false;
-    let restoredFromCookie = false;
-
-    const finishIfReady = () => {
-      if (mounted && bootDone && firebaseDone) {
-        setLoading(false);
-      }
-    };
-
-    // 1. Check auth status and try restoring existing HttpOnly cookie session
-    Promise.all([
-      loadAuthStatus(),
-      fetchMe()
-        .then((data) => {
-          if (!mounted) return;
-          restoredFromCookie = true;
-          setProfile(data.user);
-          setStats(data.stats);
-        })
-        .catch(() => {
-          // No active login cookie yet
-        }),
-    ]).finally(() => {
-      bootDone = true;
-      finishIfReady();
-    });
-
-    // 2. Also listen to Firebase Auth state for Google Sign-In users
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    Promise.all([loadAuthStatus(), fetchMe().then((data) => {
       if (!mounted) return;
-      setFirebaseUser(user);
-      if (user && !getSessionToken() && !restoredFromCookie) {
-        await refreshProfile();
-      } else if (!user && !getSessionToken() && !restoredFromCookie) {
-        setProfile(null);
-        setStats(null);
-      }
-      firebaseDone = true;
-      finishIfReady();
+      setProfile(data.user);
+      setStats(data.stats);
+    }).catch(() => {})]).finally(() => {
+      if (mounted) setLoading(false);
     });
-
-    return () => {
-      mounted = false;
-      unsubscribe();
-    };
-  }, [loadAuthStatus, refreshProfile]);
+    return () => { mounted = false; };
+  }, [loadAuthStatus]);
 
   const setupInitialAdmin = async (
     username: string,
@@ -195,20 +147,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signInWithGoogle = async () => {
-    setAuthError(null);
-    try {
-      clearSessionToken();
-      await signInWithPopup(auth, googleAuthProvider);
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user') {
-        return;
-      }
-      setAuthError('ورود با حساب گوگل ناموفق بود. لطفاً دوباره تلاش کنید.');
-    }
-  };
-
   const signOut = async () => {
     clearSessionToken();
     clearThumbnailCache();
@@ -216,9 +154,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await logoutApi();
     } catch {
       // Ignore network errors when clearing cookie
-    }
-    if (auth.currentUser) {
-      await firebaseSignOut(auth);
     }
     setProfile(null);
     setStats(null);
@@ -239,7 +174,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return (
     <AuthContext.Provider
       value={{
-        firebaseUser,
         profile,
         stats,
         isAuthenticated: Boolean(profile),
@@ -250,7 +184,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setupInitialAdmin,
         loginWithPassword,
         registerWithPassword,
-        signInWithGoogle,
         signOut,
         updateCredentials,
         refreshProfile: async () => {

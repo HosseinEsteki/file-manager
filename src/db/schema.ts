@@ -2,20 +2,27 @@ import { relations } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  customType,
   index,
-  integer,
-  pgTable,
-  serial,
+  int,
+  mysqlTable,
   text,
   timestamp,
-} from 'drizzle-orm/pg-core';
+  varchar,
+} from 'drizzle-orm/mysql-core';
 
-export const users = pgTable('users', {
-  id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(),
-  username: text('username').unique(),
+const caseSensitiveId = customType<{ data: string; config: { length: number }; configRequired: true }>({
+  dataType(config) {
+    return `varchar(${config.length}) character set utf8mb4 collate utf8mb4_bin`;
+  },
+});
+
+export const users = mysqlTable('users', {
+  id: int('id').autoincrement().primaryKey(),
+  uid: caseSensitiveId('uid', { length: 255 }).notNull().unique(),
+  username: varchar('username', { length: 32 }).unique(),
   passwordHash: text('password_hash'),
-  role: text('role').notNull().default('user'),
+  role: varchar('role', { length: 32 }).notNull().default('user'),
   email: text('email').notNull(),
   displayName: text('display_name'),
   photoUrl: text('photo_url'),
@@ -25,14 +32,14 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const items = pgTable(
+export const items = mysqlTable(
   'items',
   {
-    id: serial('id').primaryKey(),
-    ownerId: integer('owner_id')
+    id: int('id').autoincrement().primaryKey(),
+    ownerId: int('owner_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    parentId: integer('parent_id'),
+    parentId: int('parent_id'),
     name: text('name').notNull(),
     kind: text('kind').notNull(), // 'folder' | 'file'
     mimeType: text('mime_type'),
@@ -42,7 +49,7 @@ export const items = pgTable(
     isTrashed: boolean('is_trashed').notNull().default(false),
     trashedAt: timestamp('trashed_at'),
     isShared: boolean('is_shared').notNull().default(false),
-    shareToken: text('share_token').unique(),
+    shareToken: caseSensitiveId('share_token', { length: 64 }).unique(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

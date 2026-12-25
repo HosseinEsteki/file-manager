@@ -63,7 +63,7 @@ export interface UploadTask {
   name: string;
   size: number;
   progress: number;
-  status: 'uploading' | 'done' | 'error';
+  status: 'queued' | 'uploading' | 'done' | 'error';
   error?: string;
 }
 

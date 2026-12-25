@@ -13,14 +13,16 @@ import { formatBytes } from '../utils/format.ts';
 interface UploadTrayProps {
   tasks: UploadTask[];
   onDismiss: () => void;
+  onRetry: (id: string) => void;
 }
 
-export function UploadTray({ tasks, onDismiss }: UploadTrayProps) {
+export function UploadTray({ tasks, onDismiss, onRetry }: UploadTrayProps) {
   const [collapsed, setCollapsed] = useState(false);
 
   if (tasks.length === 0) return null;
 
   const uploadingCount = tasks.filter((t) => t.status === 'uploading').length;
+  const queuedCount = tasks.filter((task) => task.status === 'queued').length;
   const doneCount = tasks.filter((t) => t.status === 'done').length;
 
   return (
@@ -44,7 +46,7 @@ export function UploadTray({ tasks, onDismiss }: UploadTrayProps) {
               <ChevronDown className="w-4 h-4" />
             )}
           </button>
-          {uploadingCount === 0 && (
+          {uploadingCount === 0 && queuedCount === 0 && (
             <button
               type="button"
               onClick={onDismiss}
@@ -65,7 +67,9 @@ export function UploadTray({ tasks, onDismiss }: UploadTrayProps) {
                 <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
                   {task.name}
                 </span>
-                {task.status === 'uploading' ? (
+                {task.status === 'queued' ? (
+                  <span className="text-[11px] text-slate-500 shrink-0">در صف</span>
+                ) : task.status === 'uploading' ? (
                   <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
                 ) : task.status === 'done' ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -89,9 +93,12 @@ export function UploadTray({ tasks, onDismiss }: UploadTrayProps) {
               )}
 
               {task.status === 'error' && (
-                <p className="text-[11px] text-red-600 dark:text-red-400">
-                  {task.error || 'بارگذاری ناموفق بود.'}
-                </p>
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <p className="text-red-600 dark:text-red-400">{task.error || 'بارگذاری ناموفق بود.'}</p>
+                  <button type="button" onClick={() => onRetry(task.id)} className="shrink-0 text-blue-600 dark:text-blue-400 cursor-pointer">
+                    تلاش دوباره
+                  </button>
+                </div>
               )}
 
               {task.status === 'done' && (

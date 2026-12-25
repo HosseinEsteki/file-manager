@@ -65,7 +65,7 @@ import {
   restoreItemsApi,
   trashItemsApi,
   updateItemApi,
-  uploadFileWithProgress,
+  uploadResumable,
 } from './lib/api.ts';
 import { getItemCategory } from './utils/format.ts';
 import {
@@ -150,6 +150,11 @@ function WorkspaceApp() {
   const [draggingItemIds, setDraggingItemIds] = useState<number[]>([]);
   const [hoveredBreadcrumbId, setHoveredBreadcrumbId] = useState<number | 'root' | null>(null);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
+  const uploads = useRef({
+    active: 0,
+    waiting: [] as (() => Promise<void>)[],
+    retries: new Map<string, () => void>(),
+  });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -247,55 +252,69 @@ function WorkspaceApp() {
   // Upload batch handler (used by drag-and-drop, file picker, and folder picker)
   const uploadExtractedFiles = useCallback(
     async (filesToUpload: ExtractedUploadFile[], targetFolderId: number | null) => {
-      if (filesToUpload.length === 0) return;
+      if (filesToUpload.length === 0 || !profile) return;
+      const ownerId = profile.id;
 
-      const batchTasks: UploadTask[] = filesToUpload.map((entry, idx) => ({
-        id: `${Date.now()}-${idx}-${entry.file.name}`,
+      const batchTasks: UploadTask[] = filesToUpload.map((entry) => ({
+        id: crypto.randomUUID(),
         name: entry.file.name,
         size: entry.file.size,
         progress: 0,
-        status: 'uploading',
+        status: 'queued',
       }));
 
-      setUploadTasks((prev) => [...batchTasks, ...prev].slice(0, 30));
+      setUploadTasks((prev) => [...batchTasks, ...prev]);
 
-      let successCount = 0;
-      for (let i = 0; i < filesToUpload.length; i++) {
-        const entry = filesToUpload[i];
-        const task = batchTasks[i];
-        try {
-          await uploadFileWithProgress(
-            entry.file,
-            targetFolderId,
-            entry.relativePath,
-            (pct) => {
-              setUploadTasks((prev) =>
-                prev.map((t) => (t.id === task.id ? { ...t, progress: pct } : t))
-              );
-            }
-          );
-          successCount++;
-          setUploadTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id ? { ...t, progress: 100, status: 'done' } : t
-            )
-          );
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'خطا در بارگذاری';
-          setUploadTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id ? { ...t, status: 'error', error: msg } : t
-            )
-          );
+      const queue = uploads.current;
+      const drain = () => {
+        while (queue.active < 3 && queue.waiting.length > 0) {
+          const next = queue.waiting.shift()!;
+          queue.active++;
+          void next().finally(() => {
+            queue.active--;
+            drain();
+          });
         }
-      }
+      };
+      const run = (entry: ExtractedUploadFile, task: UploadTask) => new Promise<boolean>((resolve) => {
+        const update = (patch: Partial<UploadTask>) =>
+          setUploadTasks((prev) => prev.map((item) => item.id === task.id ? { ...item, ...patch } : item));
+        update({ status: 'queued', error: undefined });
+        queue.retries.delete(task.id);
+        queue.waiting.push(async () => {
+          update({ status: 'uploading' });
+          try {
+            await uploadResumable(
+              task.id,
+              ownerId,
+              entry.file,
+              targetFolderId,
+              entry.relativePath,
+              (progress) => update({ progress })
+            );
+            update({ progress: 100, status: 'done' });
+            resolve(true);
+          } catch (error) {
+            queue.retries.set(task.id, () => {
+              void run(entry, task).then((success) => {
+                if (success) void loadItems();
+              });
+            });
+            update({ status: 'error', error: error instanceof Error ? error.message : 'خطا در بارگذاری' });
+            resolve(false);
+          }
+        });
+        drain();
+      });
 
+      const results = await Promise.all(filesToUpload.map((entry, index) => run(entry, batchTasks[index])));
+      const successCount = results.filter(Boolean).length;
       if (successCount > 0) {
         pushToast(`${successCount} فایل با موفقیت بارگذاری شد.`, 'success');
         await loadItems();
       }
     },
-    [loadItems, pushToast]
+    [loadItems, profile, pushToast]
   );
 
   // Actions
@@ -835,7 +854,16 @@ function WorkspaceApp() {
 
         {/* Body + Optional Details Drawer */}
         <div className="flex-1 flex min-w-0">
-          <main className="flex-1 min-w-0 p-4 sm:p-6 space-y-5">
+          <main
+            className="flex-1 min-w-0 p-4 sm:p-6 space-y-5"
+            onContextMenu={(event) => {
+              if (activeView !== 'drive' || !(event.target instanceof Element) ||
+                  event.target.closest('button, a, input, textarea, select') ||
+                  window.getSelection()?.toString()) return;
+              event.preventDefault();
+              setContextMenu({ x: event.clientX, y: event.clientY, item: null });
+            }}
+          >
             {/* Breadcrumbs & Toolbar Row */}
             <div className="flex flex-wrap items-center justify-between gap-4">
               {/* Breadcrumbs (also drop targets!) */}
@@ -1180,7 +1208,13 @@ function WorkspaceApp() {
                 onContextMenu={(e, item) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  setContextMenu({ x: e.clientX, y: e.clientY, item });
+                  const trigger = e.target instanceof Element
+                    ? e.target.closest('button') ?? undefined
+                    : undefined;
+                  const anchor = e.type === 'click' || (e.clientX === 0 && e.clientY === 0)
+                    ? e.currentTarget.getBoundingClientRect()
+                    : null;
+                  setContextMenu({ x: anchor?.left ?? e.clientX, y: anchor?.bottom ?? e.clientY, item, trigger });
                 }}
                 onToggleStar={handleToggleStar}
                 onDownload={handleDownload}
@@ -1258,6 +1292,8 @@ function WorkspaceApp() {
       <ItemContextMenu
         menu={contextMenu}
         onClose={() => setContextMenu(null)}
+        onCreateFolder={() => setCreateFolderOpen(true)}
+        onUpload={() => fileInputRef.current?.click()}
         onOpen={handleOpenItem}
         onDownload={handleDownload}
         onRename={(item) => setRenameTarget(item)}
@@ -1361,7 +1397,11 @@ function WorkspaceApp() {
       {/* Floating Upload Progress Tray */}
       <UploadTray
         tasks={uploadTasks}
-        onDismiss={() => setUploadTasks([])}
+        onRetry={(id) => uploads.current.retries.get(id)?.()}
+        onDismiss={() => {
+          uploads.current.retries.clear();
+          setUploadTasks([]);
+        }}
       />
 
       {/* Toast Notifications */}
@@ -1390,7 +1430,7 @@ function WorkspaceApp() {
 export default function App() {
   const shareToken = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('share');
+    return params.get('s') || params.get('share');
   }, []);
 
   if (shareToken) {

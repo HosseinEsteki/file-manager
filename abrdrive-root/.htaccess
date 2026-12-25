@@ -1,0 +1,6 @@
+CGIPassAuth On
+RewriteEngine On
+RewriteRule ^(?:\.env|backend(?:/|$)|drizzle(?:/|$)|uploads(?:/|$)) - [F,L]
+RewriteRule ^api(?:/|$) api.php [END]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.html [END]

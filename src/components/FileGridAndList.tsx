@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
   Eye,
   FolderInput,
+  FolderPlus,
   Info,
   Link2,
   MoreVertical,
@@ -12,6 +13,7 @@ import {
   Share2,
   Star,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { DriveItem, DriveView } from '../types/drive.ts';
 import {
@@ -25,7 +27,8 @@ import { FileIcon, ImageThumbnail } from './FileIcon.tsx';
 export interface ContextMenuState {
   x: number;
   y: number;
-  item: DriveItem;
+  item: DriveItem | null;
+  trigger?: HTMLElement;
 }
 
 interface FileGridAndListProps {
@@ -442,6 +445,8 @@ export function FileGridAndList({
 interface ItemContextMenuProps {
   menu: ContextMenuState | null;
   onClose: () => void;
+  onCreateFolder: () => void;
+  onUpload: () => void;
   onOpen: (item: DriveItem) => void;
   onDownload: (item: DriveItem) => void;
   onRename: (item: DriveItem) => void;
@@ -457,6 +462,8 @@ interface ItemContextMenuProps {
 export function ItemContextMenu({
   menu,
   onClose,
+  onCreateFolder,
+  onUpload,
   onOpen,
   onDownload,
   onRename,
@@ -468,21 +475,71 @@ export function ItemContextMenu({
   onRestore,
   onDeletePermanent,
 }: ItemContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const panel = menuRef.current;
+    if (!menu || !panel) return;
+
+    const position = () => {
+      panel.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - panel.offsetWidth - 8))}px`;
+      panel.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - panel.offsetHeight - 8))}px`;
+    };
+    position();
+    panel.querySelector('button')?.focus({ preventScroll: true });
+    window.addEventListener('resize', position);
+    return () => window.removeEventListener('resize', position);
+  }, [menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) onClose();
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => document.removeEventListener('pointerdown', dismissOutside);
+  }, [menu, onClose]);
+
   if (!menu) return null;
   const { item } = menu;
 
-  // Keep menu inside viewport bounds
-  const clampedX = Math.min(menu.x, window.innerWidth - 220);
-  const clampedY = Math.min(menu.y, window.innerHeight - 320);
-
   return (
-    <>
-      <div className="fixed inset-0 z-40" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
       <div
-        style={{ top: Math.max(8, clampedY), left: Math.max(8, clampedX) }}
-        className="fixed z-50 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl py-1.5 text-sm"
+        ref={menuRef}
+        role="group"
+        aria-label="عملیات"
+        onContextMenu={(event) => event.preventDefault()}
+        onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onClose();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          menu.trigger?.focus();
+          onClose();
+        }}
+        className="fixed z-50 w-52 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl py-1.5 text-sm"
       >
-        {!item.isTrashed ? (
+        {!item ? (
+          <>
+            <button
+              type="button"
+              onClick={() => { onClose(); onCreateFolder(); }}
+              className="w-full px-3.5 py-2 text-right text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+            >
+              <FolderPlus className="w-4 h-4 text-slate-500" />
+              <span>پوشه جدید</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { onClose(); onUpload(); }}
+              className="w-full px-3.5 py-2 text-right text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+            >
+              <Upload className="w-4 h-4 text-slate-500" />
+              <span>بارگذاری فایل</span>
+            </button>
+          </>
+        ) : !item.isTrashed ? (
           <>
             <button
               type="button"
@@ -550,7 +607,6 @@ export function ItemContextMenu({
               <span>{item.isStarred ? 'حذف از ستاره‌دار' : 'افزودن به ستاره‌دار'}</span>
             </button>
 
-            {item.kind === 'file' && (
               <button
                 type="button"
                 onClick={() => {
@@ -562,7 +618,6 @@ export function ItemContextMenu({
                 <Share2 className="w-4 h-4 text-slate-500" />
                 <span>اشتراک‌گذاری</span>
               </button>
-            )}
 
             <button
               type="button"
@@ -618,6 +673,5 @@ export function ItemContextMenu({
           </>
         )}
       </div>
-    </>
   );
 }

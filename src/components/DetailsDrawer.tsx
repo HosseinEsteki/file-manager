@@ -96,7 +96,6 @@ export function DetailsDrawer({
               </button>
             )}
 
-            {item.kind === 'file' && (
               <button
                 type="button"
                 onClick={() => onShare(item)}
@@ -105,7 +104,6 @@ export function DetailsDrawer({
                 <Share2 className="w-3.5 h-3.5" />
                 <span>اشتراک</span>
               </button>
-            )}
 
             <button
               type="button"
@@ -163,14 +161,12 @@ export function DetailsDrawer({
             </dd>
           </div>
 
-          {item.kind === 'file' && (
             <div className="flex items-center justify-between gap-3">
               <dt className="text-slate-500 dark:text-slate-400">وضعیت اشتراک</dt>
               <dd className="text-slate-800 dark:text-slate-200">
                 {item.isShared ? 'دارای لینک عمومی' : 'خصوصی'}
               </dd>
             </div>
-          )}
         </dl>
 
         {!item.isTrashed && (

@@ -6,6 +6,7 @@ import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { createResumableUploads } from './src/lib/resumableUploads.ts';
 import {
   claimInitialAdmin,
   createLocalUser,
@@ -347,6 +348,13 @@ async function startServer() {
   });
 
   app.use(express.json({ limit: '5mb' }));
+  const resumableUploads = createResumableUploads(UPLOADS_DIR);
+  app.use('/api/files/uploads', resumableUploads.router);
+  const withStorageLock = (
+    handler: (req: AuthRequest, res: express.Response) => Promise<unknown>
+  ): express.RequestHandler => (req: AuthRequest, res, next) => {
+    void resumableUploads.withOwner(req.dbUser!.id, () => handler(req, res)).catch(next);
+  };
 
   // Check whether initial admin setup is required (never expose configured admin username)
   app.get('/api/auth/status', async (_req, res) => {
@@ -765,7 +773,7 @@ async function startServer() {
   });
 
   // Create new text/code/markdown file directly in Drive
-  app.post('/api/files/create-text', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/files/create-text', requireAuth, withStorageLock(async (req, res) => {
     try {
       const user = req.dbUser!;
       const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -782,7 +790,7 @@ async function startServer() {
       }
 
       const stats = await getStorageStats(user.id);
-      if (stats.usedBytes + buf.byteLength > Number(user.storageQuotaBytes)) {
+      if (stats.usedBytes + resumableUploads.reservedBytes(user.id) + buf.byteLength > Number(user.storageQuotaBytes)) {
         return res.status(400).json({ error: 'فضای ذخیره‌سازی شما پر شده است.' });
       }
 
@@ -820,7 +828,7 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'خطا در ایجاد فایل متنی';
       res.status(400).json({ error: message });
     }
-  });
+  }));
 
   // Upload files (supports multi-file drag-and-drop & nested folder uploads via relativePaths)
   app.post(
@@ -839,7 +847,7 @@ async function startServer() {
         next();
       });
     },
-    async (req: AuthRequest, res) => {
+    withStorageLock(async (req, res) => {
       const uploadedFiles = (req.files as Express.Multer.File[]) || [];
       if (uploadedFiles.length === 0) {
         return res.status(400).json({ error: 'هیچ فایلی برای بارگذاری انتخاب نشده است.' });
@@ -863,7 +871,7 @@ async function startServer() {
 
         const incomingTotal = uploadedFiles.reduce((acc, f) => acc + f.size, 0);
         const stats = await getStorageStats(user.id);
-        if (stats.usedBytes + incomingTotal > Number(user.storageQuotaBytes)) {
+        if (stats.usedBytes + resumableUploads.reservedBytes(user.id) + incomingTotal > Number(user.storageQuotaBytes)) {
           safeUnlinkMany(uploadedFiles.map((f) => f.filename));
           return res
             .status(400)
@@ -905,7 +913,7 @@ async function startServer() {
         const message = error instanceof Error ? error.message : 'خطا در ذخیره فایل‌ها';
         res.status(400).json({ error: message });
       }
-    }
+    })
   );
 
   // Update item (rename, star, share)
@@ -1075,7 +1083,7 @@ async function startServer() {
   });
 
   // Save inline text file edits
-  app.put('/api/files/:id/text', requireAuth, async (req: AuthRequest, res) => {
+  app.put('/api/files/:id/text', requireAuth, withStorageLock(async (req, res) => {
     try {
       const user = req.dbUser!;
       const id = Number(req.params.id);
@@ -1098,7 +1106,7 @@ async function startServer() {
       const sizeDelta = buf.byteLength - Number(item.sizeBytes || 0);
       if (sizeDelta > 0) {
         const stats = await getStorageStats(user.id);
-        if (stats.usedBytes + sizeDelta > Number(user.storageQuotaBytes)) {
+        if (stats.usedBytes + resumableUploads.reservedBytes(user.id) + sizeDelta > Number(user.storageQuotaBytes)) {
           return res.status(400).json({ error: 'فضای ذخیره‌سازی شما پر شده است.' });
         }
       }
@@ -1112,7 +1120,7 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'خطا در ذخیره فایل';
       res.status(500).json({ error: message });
     }
-  });
+  }));
 
   // Public shared file metadata (no owner PII)
   app.get('/api/shared/:token', async (req, res) => {

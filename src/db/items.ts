@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, ilike, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { items, type ItemRecord } from './schema.ts';
 
@@ -52,6 +52,12 @@ export async function getItemById(
   }
 }
 
+export async function getFileByStorageKey(ownerId: number, storageKey: string) {
+  const [record] = await db.select().from(items)
+    .where(and(eq(items.ownerId, ownerId), eq(items.storageKey, storageKey))).limit(1);
+  return record;
+}
+
 export async function listItems(
   ownerId: number,
   options: {
@@ -74,7 +80,7 @@ export async function listItems(
           and(
             eq(items.ownerId, ownerId),
             eq(items.isTrashed, isTrashSearch),
-            ilike(items.name, `%${escapedSearch}%`)
+            like(sql`LOWER(${items.name})`, `%${escapedSearch.toLowerCase()}%`)
           )
         )
         .orderBy(asc(items.kind), desc(items.updatedAt))
@@ -279,9 +285,11 @@ export async function createFolder(
         sizeBytes: 0,
         storageKey: null,
       })
-      .returning();
+      .$returningId();
 
-    return created;
+    const item = await getItemById(ownerId, created.id);
+    if (!item) throw new Error('Item not found after insert.');
+    return item;
   } catch (error) {
     if (error instanceof Error && error.message.includes('پوشه')) {
       throw error;
@@ -370,9 +378,11 @@ export async function createFileRecord(
         sizeBytes: data.sizeBytes,
         storageKey: data.storageKey,
       })
-      .returning();
+      .$returningId();
 
-    return created;
+    const item = await getItemById(ownerId, created.id);
+    if (!item) throw new Error('Item not found after insert.');
+    return item;
   } catch (error) {
     if (error instanceof Error && error.message.includes('پوشه')) {
       throw error;
@@ -402,15 +412,16 @@ export async function renameItem(
       id
     );
 
-    const [updated] = await db
+    await db
       .update(items)
       .set({
         name: uniqueName,
         updatedAt: new Date(),
       })
-      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)))
-      .returning();
+      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)));
 
+    const updated = await getItemById(ownerId, id);
+    if (!updated) throw new Error('مورد انتخاب‌شده یافت نشد.');
     return updated;
   } catch (error) {
     if (error instanceof Error && error.message.includes('یافت نشد')) {
@@ -427,15 +438,15 @@ export async function toggleStarItem(
   isStarred: boolean
 ): Promise<ItemRecord> {
   try {
-    const [updated] = await db
+    await db
       .update(items)
       .set({
         isStarred,
         updatedAt: new Date(),
       })
-      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)))
-      .returning();
+      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)));
 
+    const updated = await getItemById(ownerId, id);
     if (!updated) {
       throw new Error('مورد انتخاب‌شده یافت نشد.');
     }
@@ -465,16 +476,17 @@ export async function toggleShareItem(
         ? crypto.randomBytes(24).toString('base64url')
         : existing.shareToken;
 
-    const [updated] = await db
+    await db
       .update(items)
       .set({
         isShared,
         shareToken: token,
         updatedAt: new Date(),
       })
-      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)))
-      .returning();
+      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)));
 
+    const updated = await getItemById(ownerId, id);
+    if (!updated) throw new Error('مورد انتخاب‌شده یافت نشد.');
     return updated;
   } catch (error) {
     if (error instanceof Error && error.message.includes('اشتراک')) {
@@ -494,7 +506,7 @@ export async function getSharedItemByToken(
       .from(items)
       .where(
         and(
-          eq(items.shareToken, token),
+          sql`BINARY ${items.shareToken} = BINARY ${token}`,
           eq(items.isShared, true),
           eq(items.isTrashed, false),
           eq(items.kind, 'file')
@@ -568,16 +580,16 @@ export async function moveItems(
       }
     }
 
-    const updated = await db
+    await db
       .update(items)
       .set({
         parentId: targetParentId,
         updatedAt: new Date(),
       })
-      .where(and(eq(items.ownerId, ownerId), inArray(items.id, itemIds)))
-      .returning();
+      .where(and(eq(items.ownerId, ownerId), inArray(items.id, itemIds)));
 
-    return updated;
+    return await db.select().from(items)
+      .where(and(eq(items.ownerId, ownerId), inArray(items.id, itemIds)));
   } catch (error) {
     if (
       error instanceof Error &&
@@ -598,7 +610,7 @@ export async function trashItems(
   try {
     const allIds = await collectDescendantIds(ownerId, itemIds);
     const now = new Date();
-    const updated = await db
+    const [result] = await db
       .update(items)
       .set({
         isTrashed: true,
@@ -606,10 +618,9 @@ export async function trashItems(
         isShared: false,
         updatedAt: now,
       })
-      .where(and(eq(items.ownerId, ownerId), inArray(items.id, allIds)))
-      .returning({ id: items.id });
+      .where(and(eq(items.ownerId, ownerId), inArray(items.id, allIds)));
 
-    return updated.length;
+    return result.affectedRows;
   } catch (error) {
     console.error('Failed to trash items:', error);
     throw new Error('خطا در انتقال به سطل زباله.', { cause: error });
@@ -667,10 +678,12 @@ export async function deleteItemsPermanently(
   if (itemIds.length === 0) return [];
   try {
     const allIds = await collectDescendantIds(ownerId, itemIds);
-    const deleted = await db
-      .delete(items)
-      .where(and(eq(items.ownerId, ownerId), inArray(items.id, allIds)))
-      .returning({ storageKey: items.storageKey });
+    const deleted = await db.transaction(async (tx) => {
+      const condition = and(eq(items.ownerId, ownerId), inArray(items.id, allIds));
+      const rows = await tx.select({ storageKey: items.storageKey }).from(items).where(condition).for('update');
+      await tx.delete(items).where(condition);
+      return rows;
+    });
 
     return deleted
       .map((r) => r.storageKey)
@@ -683,10 +696,12 @@ export async function deleteItemsPermanently(
 
 export async function emptyTrash(ownerId: number): Promise<string[]> {
   try {
-    const deleted = await db
-      .delete(items)
-      .where(and(eq(items.ownerId, ownerId), eq(items.isTrashed, true)))
-      .returning({ storageKey: items.storageKey });
+    const deleted = await db.transaction(async (tx) => {
+      const condition = and(eq(items.ownerId, ownerId), eq(items.isTrashed, true));
+      const rows = await tx.select({ storageKey: items.storageKey }).from(items).where(condition).for('update');
+      await tx.delete(items).where(condition);
+      return rows;
+    });
 
     return deleted
       .map((r) => r.storageKey)
@@ -703,15 +718,15 @@ export async function updateTextFileSize(
   sizeBytes: number
 ): Promise<ItemRecord> {
   try {
-    const [updated] = await db
+    await db
       .update(items)
       .set({
         sizeBytes,
         updatedAt: new Date(),
       })
-      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)))
-      .returning();
+      .where(and(eq(items.ownerId, ownerId), eq(items.id, id)));
 
+    const updated = await getItemById(ownerId, id);
     if (!updated) {
       throw new Error('فایل یافت نشد.');
     }

@@ -1,5 +1,6 @@
 import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
+import { readFileSync } from 'node:fs';
 
 dotenv.config();
 
@@ -17,21 +18,26 @@ if (!sqlDbName) {
 if (!user) {
   throw new Error('SQL_ADMIN_USER must be set in environment variables.');
 }
-if (!password) {
+if (password === undefined) {
   throw new Error('SQL_ADMIN_PASSWORD must be set in environment variables.');
 }
 
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
-  dialect: 'postgresql',
-  schemaFilter: ['public'],
+  dialect: 'mysql',
   dbCredentials: {
     host: sqlHost,
     user: user,
     password: password,
     database: sqlDbName,
-    ssl: false,
+    port: Number(process.env.SQL_PORT || 3306),
+    ssl: process.env.SQL_SSL_CA
+      ? {
+          ca: readFileSync(process.env.SQL_SSL_CA),
+          servername: process.env.SQL_SSL_SERVERNAME || sqlHost,
+        }
+      : undefined,
   },
   verbose: true,
 });

@@ -441,17 +441,21 @@ export function ShareModal({
 }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareError, setShareError] = useState('');
 
   if (!item) return null;
 
   const shareUrl = item.shareToken
-    ? `${window.location.origin}/?share=${item.shareToken}`
+    ? `${window.location.origin}/?s=${item.shareToken}`
     : '';
 
   const handleToggle = async () => {
     setBusy(true);
+    setShareError('');
     try {
       await onToggleShare(item, !item.isShared);
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : 'خطا در ساخت لینک.');
     } finally {
       setBusy(false);
     }
@@ -471,6 +475,7 @@ export function ShareModal({
   return (
     <ModalShell title={`اشتراک‌گذاری «${item.name}»`} onClose={onClose}>
       <div className="space-y-5">
+        {shareError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{shareError}</p>}
         <div className="flex items-start justify-between gap-4 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-lg bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
@@ -486,8 +491,8 @@ export function ShareModal({
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-5">
                 {item.isShared
-                  ? 'هر کسی که لینک زیر را داشته باشد می‌تواند این فایل را مشاهده یا دانلود کند.'
-                  : 'با فعال‌سازی لینک، امکان اشتراک‌گذاری سریع فایل فراهم می‌شود.'}
+                  ? 'هر کسی که لینک زیر را داشته باشد می‌تواند این مورد را دانلود کند.'
+                  : 'با ساخت لینک، امکان دانلود عمومی این مورد فراهم می‌شود.'}
               </p>
             </div>
           </div>
